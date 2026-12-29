@@ -123,19 +123,23 @@ if new_findings:
     If NONE are valid matches, reply ONLY with: NONE
     If one or more ARE valid matches, group or label them clearly by which figure they match, and format a clean Discord message with the Target Figure, Source, English + Japanese title, Price (if visible), and clickable URL.
     """
-
+import time
     ai_reply = "NONE"
-    for model_name in ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"]:
+    models_to_try = [
+        "gemini-3.5-flash-lite",
+        "gemini-3-flash-preview",
+        "gemini-3.5-flash-lite",
+    ]
+    for idx, model_name in enumerate(models_to_try):
         try:
             ai_reply = client.models.generate_content(model=model_name, contents=prompt).text.strip()
             print(f"AI Decision ({model_name}): {ai_reply}")
             break
         except Exception as e:
-            print(f"Model {model_name} failed ({e}), trying fallback...")
+            print(f"Attempt {idx + 1} ({model_name}) failed ({e}), retrying in 15s...")
+            time.sleep(15)
     else:
-        raise RuntimeError("All Gemini models failed; aborting without updating seen_items.json")
-
-    if ai_reply != "NONE":
+        raise RuntimeError("All Gemini attempts failed; aborting without updating seen_items.json")    if ai_reply != "NONE":
         message = f"🚨 **Figure Alert!**\n{ai_reply}"
         for i in range(0, len(message), 1900):
             requests.post(DISCORD_WEBHOOK, json={"content": message[i:i+1900]})
