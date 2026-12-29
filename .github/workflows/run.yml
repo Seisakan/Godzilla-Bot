@@ -2,31 +2,29 @@ name: Godzilla 2-Hour Watcher
 
 on:
   schedule:
-    
-cron: '0 /2 * *'
-workflow_dispatch:
+    - cron: '0 */2 * * *'
+  workflow_dispatch:
 
 jobs:
   check-listings:
     runs-on: ubuntu-latest
     steps:
-      
-uses: actions/checkout@v4
-uses: actions/setup-python@v5
-    with:
-      python-version: '3.12'
-run: |
-    pip install requests beautifulsoup4 google-genai playwright
-    playwright install chromium
-name: Run AI Watcher
-env:
-  DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
-  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-run: python watcher.py
-name: Save seen items
-run: |
-  git config user.name "github-actions"
-  git config user.email "actions@github.com"
-  git add seen_items.json
-  git diff --staged --quiet || git commit -m "Update seen listings"
-  git push
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install requests beautifulsoup4 google-genai playwright
+          playwright install chromium
+      - name: Run AI Watcher
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python watcher.py
+      - name: Save seen items
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add seen_items.json
+          git diff --staged --quiet || git commit -m "Update seen listings"
+          git push
