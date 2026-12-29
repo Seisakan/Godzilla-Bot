@@ -23,7 +23,17 @@ FIGURES = [
     },
 ]
 
-seen = set(json.load(open(SEEN_FILE))) if os.path.exists(SEEN_FILE) else set()
+raw_seen = set(json.load(open(SEEN_FILE))) if os.path.exists(SEEN_FILE) else set()
+
+# Migrate legacy URL-only entries to Figure 1 so old Godzilla Earth items don't re-trigger,
+# while allowing Figure 2 (and any future figures) to evaluate all listings fresh.
+seen = set()
+for entry in raw_seen:
+    if " | " in entry:
+        seen.add(entry)
+    else:
+        seen.add(f"{FIGURES[0]['name']} | {entry}")
+
 new_findings = []
 
 with sync_playwright() as p:
@@ -39,7 +49,7 @@ with sync_playwright() as p:
         targets = [
             (
                 "Yahoo Auctions JP (Direct)",
-                YAHOO_DIRECT_BASE + "/search/search?p=" + encoded_query + "&va=" + encoded_query + "&exflg=1&b=1&n=50&s1=new&o1=d",
+                YAHOO_DIRECT_BASE + "/search/search?p=" + encoded_query + "&exflg=1&b=1&n=50&s1=new&o1=d",
             ),
             (
                 "Mercari JP (Direct)",
@@ -72,9 +82,10 @@ with sync_playwright() as p:
                             full_link = MERCARI_DIRECT_BASE + href
 
                         item_id = full_link.split("?")[0]
+                        seen_key = f"{fig['name']} | {item_id}"
                         text = " ".join(a.get_text(" ", strip=True).split())
-                        if len(text) > 8 and item_id not in seen:
-                            seen.add(item_id)
+                        if len(text) > 8 and seen_key not in seen:
+                            seen.add(seen_key)
                             new_findings.append({
                                 "target_figure": fig["name"],
                                 "source": source_name,
@@ -95,13 +106,16 @@ if new_findings:
     prompt = f"""
     You are a figure collector assistant. Review these newly found listings. Each listing includes a `target_figure` field indicating which figure search it came from. Evaluate each listing strictly against the rules for its `target_figure`:
 
+    IMPORTANT GENERAL RULE:
+    - BUNDLES / SETS ARE VALID: If a listing is a multi-figure bundle or set (e.g., using "&", "セット", or "まとめ") that INCLUDES the genuine `target_figure` alongside another figure, ACCEPT IT.
+
     1. For `target_figure`: "S.H.MonsterArts Godzilla Earth (ゴジラ・アース)"
-       - ACCEPT: Genuine S.H.MonsterArts Godzilla Earth figures regardless of condition (new/unopened, opened, used/中古, or missing minor accessories like the mini Godzilla Filius).
-       - REJECT: Already-sold items (SOLD / 売り切れ), empty boxes only (空箱のみ / 外箱のみ), instruction manuals/pamphlets only (説明書のみ / 冊子のみ), non-S.H.MonsterArts lines (like Sofubi / ソフビ, Ichiban Kuji / 一番くじ, or Movie Monster Series / ムービーモンスターシリーズ), or other Godzilla versions (like Shin Godzilla / シン・ゴジラ, Godzilla Ultima / ゴジラウルティマ, or Godzilla Minus One).
+       - ACCEPT: Genuine S.H.MonsterArts Godzilla Earth figures (including bundles/sets that contain Godzilla Earth) regardless of condition (new/unopened, opened, used/中古, or missing minor accessories like the mini Godzilla Filius).
+       - REJECT: Already-sold items (SOLD / 売り切れ), empty boxes only (空箱のみ / 外箱のみ), instruction manuals/pamphlets only (説明書のみ / 冊子のみ), non-S.H.MonsterArts lines (like Sofubi / ソフビ, Ichiban Kuji / 一番くじ, or Movie Monster Series / ムービーモンスターシリーズ), or listings that do NOT include Godzilla Earth at all (like standalone Shin Godzilla, Godzilla Ultima, or Godzilla Minus One).
 
     2. For `target_figure`: "S.H.MonsterArts Godzilla (2017) First Production Limited Edition (ゴジラ 2017 初回生産限定版)"
-       - ACCEPT: Genuine S.H.MonsterArts Godzilla (2017) -First Production Limited Edition- (ゴジラ（2017）-初回生産限定版- / 怪獣惑星) regardless of condition (new/unopened, opened, or used/中古).
-       - REJECT: Already-sold items (SOLD / 売り切れ), empty boxes only (空箱のみ / 外箱のみ), instruction manuals/pamphlets only (説明書のみ / 冊子のみ), bonus collectible cards sold ALONE without the Godzilla figure (カードのみ / 特典のみ), non-S.H.MonsterArts lines (Sofubi, Ichiban Kuji, Movie Monster Series), or other Godzilla years/versions (such as the 2011 First Production Limited Edition, Shin Godzilla, or Minus One).
+       - ACCEPT: Genuine S.H.MonsterArts Godzilla (2017) -First Production Limited Edition- (ゴジラ（2017）-初回生産限定版- / 怪獣惑星, including bundles/sets that contain it) regardless of condition (new/unopened, opened, or used/中古).
+       - REJECT: Already-sold items (SOLD / 売り切れ), empty boxes only (空箱のみ / 外箱のみ), instruction manuals/pamphlets only (説明書のみ / 冊子のみ), bonus collectible cards sold ALONE without the Godzilla figure (カードのみ / 特典のみ), non-S.H.MonsterArts lines (Sofubi, Ichiban Kuji, Movie Monster Series), or listings that do NOT include the 2017 First Production Limited Edition Godzilla (such as standalone 2011 First Production Limited Edition, Shin Godzilla, or Minus One).
 
     Listings to inspect:
     {json.dumps(new_findings, ensure_ascii=False)}
@@ -109,6 +123,7 @@ if new_findings:
     If NONE are valid matches, reply ONLY with: NONE
     If one or more ARE valid matches, group or label them clearly by which figure they match, and format a clean Discord message with the Target Figure, Source, English + Japanese title, Price (if visible), and clickable URL.
     """
+
     ai_reply = "NONE"
     for model_name in ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"]:
         try:
@@ -119,9 +134,9 @@ if new_findings:
             print(f"Model {model_name} failed ({e}), trying fallback...")
     else:
         raise RuntimeError("All Gemini models failed; aborting without updating seen_items.json")
+
     if ai_reply != "NONE":
         message = f"🚨 **Figure Alert!**\n{ai_reply}"
-        # Split into chunks if the alert exceeds Discord's 2000-character limit
         for i in range(0, len(message), 1900):
             requests.post(DISCORD_WEBHOOK, json={"content": message[i:i+1900]})
         print("Sent alert to Discord!")
